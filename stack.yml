@@ -1,6 +1,8 @@
 services:
   api:
-    image: myapp-api:1.7      # built beforehand
+    # image: myapp-api:1.7
+    # image: ghcr.io/sauravdhakal12/devops-drill-api:latest
+    image: ghcr.io/sauravdhakal12/devops-drill-api:04ac71d34e7816bc1b6cd695aff160e4499a8dd4
     ports:
       - "3000:3000"
     environment:
@@ -107,6 +109,8 @@ services:
       placement:
         constraints:
           - node.labels.data == true
+    volumes:
+      - grafana:/var/lib/grafana
 
 
 networks:
@@ -117,3 +121,4 @@ volumes:
   pgdata:
   redisdata:
   prom:
+  grafana:
