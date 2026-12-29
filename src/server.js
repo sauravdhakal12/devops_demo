@@ -9,6 +9,8 @@ const DRAIN_TIMEOUT_MS = Number(process.env.DRAIN_TIMEOUT_MS ?? 10000);
 
 const VERSION = process.env.API_VERSION;
 
+// Updated for newer version
+
 client.collectDefaultMetrics();
 
 const httpRequestsTotal = new client.Counter({
@@ -85,6 +87,10 @@ const server = http.createServer(async (req, res) => {
       const metrics = await client.register.metrics();
       res.writeHead(200, { "content-type": client.register.contentType });
       return res.end(metrics);
+    }
+
+    if(url.pathname === "/ping") {
+      return finish(200, {data: "pong",hi: "hello", apiVersion: VERSION})
     }
 
     if (url.pathname === "/work") {
