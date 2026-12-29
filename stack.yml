@@ -1,0 +1,119 @@
+services:
+  api:
+    image: myapp-api:1.4      # built beforehand
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      DATABASE_URL: "postgres://app:app@postgres:5432/app"
+      REDIS_URL: "redis://redis:6379"
+      DRAIN_TIMEOUT_MS: "10000"
+      API_VERSION: 1.3
+    networks: [backend]
+    stop_grace_period: 15s            # time between SIGTERM and SIGKILL
+    deploy:
+      replicas: 3                     # three copies of the API
+      update_config:
+        parallelism: 1                # update one copy at a time
+        order: start-first            # start the new one before stopping the old
+        delay: 5s
+        monitor: 15s                  # watch each new copy for failure
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        order: start-first
+      restart_policy:
+        condition: any
+        delay: 5s
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [backend]
+    deploy:
+      replicas: 1                     # never just scale a database up
+      placement:
+        constraints:
+          - node.labels.data == true  # stay on the machine holding the data
+      update_config:
+        order: stop-first             # two Postgres must not share one volume
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - redisdata:/data
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - prom:/prometheus
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    ports:
+      - "9100:9100"
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.data == true
+
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.data == true
+
+
+networks:
+  backend:
+    driver: overlay                   # a network that spans machines
+
+volumes:
+  pgdata:
+  redisdata:
+  prom:
