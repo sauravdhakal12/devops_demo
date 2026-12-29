@@ -1,9 +1,15 @@
-FROM node:22-alpine
-RUN apk add --no-cache tini
+FROM node:22-alpine AS base
 WORKDIR /app
 ENV NODE_ENV=production
+
+FROM base AS deps
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
+
+FROM base AS runtime
+RUN apk add --no-cache tini
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
 COPY src ./src
 USER node
 EXPOSE 3000

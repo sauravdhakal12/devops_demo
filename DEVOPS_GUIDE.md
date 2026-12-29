@@ -84,7 +84,10 @@ placement:
     - node.labels.data == true
 ```
 
-Without that label, those services stay stuck at `0/1` (`Pending`). Add the label to your node once:
+Without that label, those services stay stuck at `0/1` (`Pending`).
+In Swarm, a normal named volume is local to one node. If for ex. PSQL wrote its data on node A and later rescheduled to node B, data stays in node A. The constraint means "run this on a node labelled data=true"
+
+Add the label to your node once:
 
 ```bash
 docker node update --label-add data=true $(docker info --format '{{.Swarm.NodeID}}')
