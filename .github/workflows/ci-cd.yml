@@ -59,9 +59,16 @@ jobs:
           echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
 
       - name: Deploy stack
+        timeout-minutes: 5
         run: |
           ssh saurav@${{ secrets.VPS_HOST }} \
             "IMAGE_TAG=${{ github.sha }} docker stack deploy -c - --detach=false demo" < vps_deploy_demo_stack.yml
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          ssh saurav@${{ secrets.VPS_HOST }} \
+            "docker service ls; echo '--- ps ---'; docker service ps --no-trunc demo_api; echo '--- logs ---'; docker service logs --tail 50 demo_api" || true
 
       - name: Check it wasn't rolled back
         run: |

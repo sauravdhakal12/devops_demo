@@ -2,9 +2,9 @@ services:
   api:
     image: ghcr.io/sauravdhakal12/devops-drill-api:${IMAGE_TAG:?required}
     ports:
-      - "3000:3000"
+      - "3003:3000"
     environment:
-      PORT: "4500"
+      PORT: "3000"
       REDIS_URL: "redis://redis:6379"
       DATABASE_URL: "postgres://app:app@postgres:5432/app"
     deploy:
