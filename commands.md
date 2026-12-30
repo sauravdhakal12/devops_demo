@@ -12,3 +12,14 @@
 Rebuild with new tag, update stack.yml with new tag, then:
   - `docker stack deploy -c stack.yml app` {same}
   - `docker stack ps app` {watch containers update live}
+
+## Test self healing
+When services are running:
+
+- `docker stop <container: app_api.2.83h7y29q19vec4l3d7m6r2j2d>` {Running task goes to shutdown state, a new one auto starts}
+
+## Rollback (manual)
+-  `docker service update --rollback app_api`
+
+## Mental model
+On a microservice based ecommerce platfrom, services/components like home, checkout, cart, etc are seperate services, each with their own desired state(like replica). Grouping those related services together is a stack.

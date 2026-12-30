@@ -280,3 +280,7 @@ docker exec -it $(docker ps -q -f name=app_postgres) psql -U app -d app \
 - **Prometheus scraping:** `targets: ['api:3000']` in `prometheus.yml` hits one random replica per scrape via Swarm VIP. Use `dns_sd_configs` with `tasks.api` on port `3000` to scrape all 3 replicas.
 - **Secrets:** `POSTGRES_PASSWORD: app` and `GF_SECURITY_ADMIN_PASSWORD=admin` are plaintext in `stack.yml`; use Swarm `secrets:` in production.
 - **Redis durability:** Default `redis:8-alpine` uses RDB snapshots; add `--appendonly yes` for AOF durability.
+
+
+## Extra
+- With docker buildx, we can build images regardless of our underlying arch. Like we can build x86 images on apple silicon. Tara slower.

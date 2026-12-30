@@ -10,7 +10,7 @@ services:
       DATABASE_URL: "postgres://app:app@postgres:5432/app"
       REDIS_URL: "redis://redis:6379"
       DRAIN_TIMEOUT_MS: "10000"
-      API_VERSION: 1.9
+      API_VERSION: 2.3
     networks: [backend]
     stop_grace_period: 15s            # time between SIGTERM and SIGKILL
     deploy:
@@ -18,13 +18,13 @@ services:
       update_config:
         parallelism: 1                # update one copy at a time
         order: start-first            # start the new one before stopping the old
-        delay: 5s
-        monitor: 15s                  # watch each new copy for failure
+        delay: 5s                     # one copy updated, how long before next
+        monitor: 45s                  # watch each new copy for failure, How long after a new copy is up do its failures count against the update?
         failure_action: rollback
       rollback_config:
         parallelism: 1
         order: start-first
-      restart_policy:
+      restart_policy: # A task dies, how long before starting replacement?
         condition: any
         delay: 5s
       resources:
@@ -33,7 +33,8 @@ services:
           memory: 256M
 
   postgres:
-    image: postgres:18-alpine
+    # image: postgres:18-alpine
+    image:  postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
@@ -42,7 +43,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U app -d app"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 3
     volumes:
       - pgdata:/var/lib/postgresql
     networks: [backend]
@@ -55,7 +56,8 @@ services:
         order: stop-first             # two Postgres must not share one volume
 
   redis:
-    image: redis:8-alpine
+    # image: redis:8-alpine
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -71,12 +73,16 @@ services:
           - node.labels.data == true
 
   prometheus:
-    image: prom/prometheus:latest
+    # image: prom/prometheus:latest
+    image: prom/prometheus:latest@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     ports:
       - "9090:9090"
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
       - prom:/prometheus
+    configs:
+      - source: prometheus_yml
+        target: /etc/prometheus/prometheus.yml
+        
     networks: [backend]
     deploy:
       replicas: 1
@@ -85,19 +91,21 @@ services:
           - node.labels.data == true
 
   node-exporter:
-    image: prom/node-exporter:latest
+    # image: prom/node-exporter:latest
+    image: prom/node-exporter:latest@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     ports:
       - "9100:9100"
     networks: [backend]
     deploy:
-      replicas: 1
-      placement:
-        constraints:
-          - node.labels.data == true
+      mode: global
+      # placement:
+      #   constraints:
+      #     - node.labels.data == true
 
 
   grafana:
-    image: grafana/grafana:latest
+    # image: grafana/grafana:latest
+    image: grafana/grafana:latest@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     ports:
       - "3001:3000"
     environment:
@@ -122,3 +130,7 @@ volumes:
   redisdata:
   prom:
   grafana:
+
+configs:
+  prometheus_yml:
+    file: ./prometheus.yml
