@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -44,3 +44,28 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/devops-drill-api:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/devops-drill-api:latest
+  deploy:
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Deploy stack
+        run: |
+          ssh saurav@${{ secrets.VPS_HOST }} \
+            "IMAGE_TAG=${{ github.sha }} docker stack deploy -c - --detach=false demo" < vps_deploy_demo_stack.yml
+
+      - name: Check it wasn't rolled back
+        run: |
+          state=$(ssh saurav@${{ secrets.VPS_HOST }} \
+            "docker service inspect demo_api --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}'")
+          echo "Update state: ${state:-first deploy}"
+          [ -z "$state" ] || [ "$state" = "completed" ]
