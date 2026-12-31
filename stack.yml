@@ -37,7 +37,7 @@ services:
           memory: 256M
 
   postgres:
-    # image: postgres:18-alpine
+     # image: postgres:18-alpine
     image:  postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     command:
       - postgres
@@ -51,6 +51,14 @@ services:
       - archive_command=mkdir -p /backups/wal && test ! -f /backups/wal/%f && cp %p /backups/wal/%f
       - -c
       - archive_timeout=60                              # force segment switch at least every 60 seconds
+      - -c
+      - max_wal_senders=5                               # allow streaming replication and base backups
+      - -c
+      - max_replication_slots=5                         # track connected replicas reliably
+      - -c
+      - hot_standby_feedback=on                         # reduce query conflicts on read replicas
+      - -c
+      - max_slot_wal_keep_size=256MB                    # guardrail so a dead replica cannot fill the primary disk
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
@@ -71,6 +79,39 @@ services:
           - node.labels.data == true  # stay on the machine holding the data
       update_config:
         order: stop-first             # two Postgres must not share one volume
+
+  postgres-replica:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      PGPASSWORD: replicator_pass
+    command:
+      - sh
+      - -c
+      - |
+        DATA_DIR="/var/lib/postgresql/18/docker"
+        mkdir -p /var/lib/postgresql/18
+        if [ ! -f "$$DATA_DIR/PG_VERSION" ]; then
+          echo "Waiting for primary replication access..."
+          until pg_basebackup -h postgres -p 5432 -U replicator -D "$$DATA_DIR" -Fp -Xs -P -R -C -S replica_slot_1; do
+            rm -rf "$$DATA_DIR"/*
+            sleep 3
+          done
+        fi
+        chown postgres:postgres /var/lib/postgresql /var/lib/postgresql/18
+        chmod 755 /var/lib/postgresql /var/lib/postgresql/18
+        chown -R postgres:postgres "$$DATA_DIR"
+        chmod 700 "$$DATA_DIR"
+        exec su -s /bin/sh postgres -c "postgres -D $$DATA_DIR -c archive_mode=off"
+    volumes:
+      - pgdata_replica:/var/lib/postgresql
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.data == true
+      update_config:
+        order: stop-first
 
   pgbouncer:
     image: edoburu/pgbouncer:latest
@@ -167,6 +208,7 @@ networks:
 
 volumes:
   pgdata:
+  pgdata_replica:
   pgbackups:
   redisdata:
   prom:
