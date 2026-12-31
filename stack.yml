@@ -39,7 +39,18 @@ services:
   postgres:
     # image: postgres:18-alpine
     image:  postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
-    command: ["postgres", "-c", "max_connections=25"]  # intentionally low for connection-pool test
+    command:
+      - postgres
+      - -c
+      - max_connections=25                              # intentionally low for connection-pool test
+      - -c
+      - wal_level=replica                               # required for backups and replication
+      - -c
+      - archive_mode=on                                 # copy completed Write-Ahead Log files to /backups/wal
+      - -c
+      - archive_command=mkdir -p /backups/wal && test ! -f /backups/wal/%f && cp %p /backups/wal/%f
+      - -c
+      - archive_timeout=60                              # force segment switch at least every 60 seconds
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
@@ -51,6 +62,7 @@ services:
       retries: 3
     volumes:
       - pgdata:/var/lib/postgresql
+      - pgbackups:/backups                              # separate volume simulating external backup storage
     networks: [backend]
     deploy:
       replicas: 1                     # never just scale a database up
@@ -155,6 +167,7 @@ networks:
 
 volumes:
   pgdata:
+  pgbackups:
   redisdata:
   prom:
   grafana:
