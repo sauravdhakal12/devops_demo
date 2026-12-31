@@ -8,6 +8,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 const DRAIN_TIMEOUT_MS = Number(process.env.DRAIN_TIMEOUT_MS ?? 10000);
 const PG_POOL_MAX = Number(process.env.PG_POOL_MAX ?? 10);
 const PG_CONNECTION_TIMEOUT_MS = Number(process.env.PG_CONNECTION_TIMEOUT_MS ?? 3000);
+const SCHEMA_MODE = process.env.SCHEMA_MODE ?? "v1"; // v1 (points), v2 (dual-write), v3 (score_value)
 
 const VERSION = process.env.API_VERSION;
 
@@ -145,11 +146,24 @@ const server = http.createServer(async (req, res) => {
       if (!player || !Number.isInteger(points) || points < 0) {
         return finish(400, { error: "player (non-empty) and points (integer >= 0) required" });
       }
-      const result = await pool.query(
-        "INSERT INTO scores (player, points) VALUES ($1, $2) RETURNING id, player, points, created_at",
-        [player, points]
-      );
-      return finish(201, { score: result.rows[0] });
+      let result;
+      if (SCHEMA_MODE === "v2") {
+        result = await pool.query(
+          "INSERT INTO scores (player, points, score_value) VALUES ($1, $2, $2) RETURNING id, player, score_value AS points, created_at",
+          [player, points]
+        );
+      } else if (SCHEMA_MODE === "v3") {
+        result = await pool.query(
+          "INSERT INTO scores (player, score_value) VALUES ($1, $2) RETURNING id, player, score_value AS points, created_at",
+          [player, points]
+        );
+      } else {
+        result = await pool.query(
+          "INSERT INTO scores (player, points) VALUES ($1, $2) RETURNING id, player, points, created_at",
+          [player, points]
+        );
+      }
+      return finish(201, { score: result.rows[0], schemaMode: SCHEMA_MODE });
     }
 
     if (url.pathname === "/scores" && req.method === "GET") {
@@ -161,11 +175,20 @@ const server = http.createServer(async (req, res) => {
         if (holdMs > 0) {
           await client.query("SELECT pg_sleep($1)", [holdMs / 1000]);
         }
-        const result = await client.query(
-          "SELECT id, player, points, created_at FROM scores ORDER BY points DESC, id DESC LIMIT 20"
-        );
+        let selectQuery;
+        if (SCHEMA_MODE === "v2") {
+          selectQuery =
+            "SELECT id, player, COALESCE(score_value, points) AS points, created_at FROM scores ORDER BY COALESCE(score_value, points) DESC, id DESC LIMIT 20";
+        } else if (SCHEMA_MODE === "v3") {
+          selectQuery =
+            "SELECT id, player, score_value AS points, created_at FROM scores ORDER BY score_value DESC, id DESC LIMIT 20";
+        } else {
+          selectQuery =
+            "SELECT id, player, points, created_at FROM scores ORDER BY points DESC, id DESC LIMIT 20";
+        }
+        const result = await client.query(selectQuery);
         await client.query("COMMIT");
-        return finish(200, { scores: result.rows, holdMs });
+        return finish(200, { scores: result.rows, holdMs, schemaMode: SCHEMA_MODE });
       } catch (err) {
         await client.query("ROLLBACK").catch(() => {});
         throw err;
