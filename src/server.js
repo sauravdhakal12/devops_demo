@@ -224,8 +224,40 @@ async function shutdown(signal) {
   process.exit(0);
 }
 
+async function connectWithRetry(name, fn, { initialDelayMs = 500, maxDelayMs = 10000 } = {}) {
+  let attempt = 0;
+  while (!shuttingDown) {
+    attempt += 1;
+    try {
+      await fn();
+      log("info", "dependency_connected", { dependency: name, attempt });
+      return;
+    } catch (err) {
+      const baseDelay = Math.min(initialDelayMs * 2 ** (attempt - 1), maxDelayMs);
+      const jitter = Math.floor(Math.random() * 250);
+      const delayMs = baseDelay + jitter;
+      log("warn", "dependency_connect_retry", {
+        dependency: name,
+        attempt,
+        delayMs,
+        error: err.message,
+      });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
-await redis.connect();
-server.listen(PORT, () => log("info", "server_listening", { port: PORT }));
+await connectWithRetry("redis", async () => {
+  if (!redis.isOpen) await redis.connect();
+  await redis.ping();
+});
+await connectWithRetry("postgres", async () => {
+  await pool.query("SELECT 1");
+});
+
+if (!shuttingDown) {
+  server.listen(PORT, () => log("info", "server_listening", { port: PORT, schemaMode: SCHEMA_MODE }));
+}

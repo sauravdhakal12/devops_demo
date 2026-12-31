@@ -2,7 +2,8 @@ services:
   api:
     # image: ghcr.io/sauravdhakal12/devops-drill-api:04ac71d34e7816bc1b6cd695aff160e4499a8dd4
     # image: devops-drill-api:db-lab 
-    image: devops-drill-api:migrate-lab
+    # image: devops-drill-api:migrate-lab
+    image: devops-drill-api:resilient-lab
     ports:
       - "3000:3000"
     environment:
@@ -15,7 +16,7 @@ services:
       PG_CONNECTION_TIMEOUT_MS: "3000"
       REDIS_URL: "redis://redis:6379"
       DRAIN_TIMEOUT_MS: "10000"
-      API_VERSION: 2.4
+      API_VERSION: 2.5
       SCHEMA_MODE: v3 
     networks: [backend]
     stop_grace_period: 15s            # time between SIGTERM and SIGKILL
