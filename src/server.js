@@ -6,6 +6,8 @@ import * as client from "prom-client";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const DRAIN_TIMEOUT_MS = Number(process.env.DRAIN_TIMEOUT_MS ?? 10000);
+const PG_POOL_MAX = Number(process.env.PG_POOL_MAX ?? 10);
+const PG_CONNECTION_TIMEOUT_MS = Number(process.env.PG_CONNECTION_TIMEOUT_MS ?? 3000);
 
 const VERSION = process.env.API_VERSION;
 
@@ -24,7 +26,13 @@ const demoTotal = new client.Counter({
   help: "Demo total",
 });
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: PG_POOL_MAX,
+  connectionTimeoutMillis: PG_CONNECTION_TIMEOUT_MS,
+  idleTimeoutMillis: 30000,
+});
+pool.on("error", (err) => log("error", "pg_pool_error", { error: err.message }));
 const redis = createClient({ url: process.env.REDIS_URL });
 redis.on("error", (err) => log("error", "redis_error", { error: err.message }));
 
@@ -41,6 +49,37 @@ async function checkDependencies() {
   if (pong !== "PONG") throw new Error("redis_check_failed");
 }
 
+const KNOWN_ROUTES = new Set([
+  "/healthz",
+  "/readyz",
+  "/metrics",
+  "/ping",
+  "/work",
+  "/scores",
+]);
+
+function normalizeRoute(pathname) {
+  return KNOWN_ROUTES.has(pathname) ? pathname : "/other";
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > 64 * 1024) reject(new Error("payload_too_large"));
+    });
+    req.on("end", () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error("invalid_json"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const start = performance.now();
   const reqId = req.headers["x-request-id"] || crypto.randomUUID();
@@ -49,7 +88,7 @@ const server = http.createServer(async (req, res) => {
   res.on("finish", () => {
     httpRequestsTotal.inc({
       method: req.method,
-      route: url.pathname,
+      route: normalizeRoute(url.pathname),
       status: res.statusCode,
     });
 
@@ -97,6 +136,42 @@ const server = http.createServer(async (req, res) => {
       const ms = Math.min(Number(url.searchParams.get("ms") ?? 1500), 15000);
       await new Promise((r) => setTimeout(r, ms));
       return finish(200, { status: "done", sleptMs: ms });
+    }
+
+    if (url.pathname === "/scores" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const player = String(body.player ?? "").trim();
+      const points = Number(body.points);
+      if (!player || !Number.isInteger(points) || points < 0) {
+        return finish(400, { error: "player (non-empty) and points (integer >= 0) required" });
+      }
+      const result = await pool.query(
+        "INSERT INTO scores (player, points) VALUES ($1, $2) RETURNING id, player, points, created_at",
+        [player, points]
+      );
+      return finish(201, { score: result.rows[0] });
+    }
+
+    if (url.pathname === "/scores" && req.method === "GET") {
+      const holdMs = Math.max(0, Math.min(Number(url.searchParams.get("holdMs") ?? 0), 5000));
+      const client = await pool.connect();
+      try {
+        // Use a transaction so PgBouncer transaction-pooling behavior is exercised cleanly.
+        await client.query("BEGIN");
+        if (holdMs > 0) {
+          await client.query("SELECT pg_sleep($1)", [holdMs / 1000]);
+        }
+        const result = await client.query(
+          "SELECT id, player, points, created_at FROM scores ORDER BY points DESC, id DESC LIMIT 20"
+        );
+        await client.query("COMMIT");
+        return finish(200, { scores: result.rows, holdMs });
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
     }
 
 

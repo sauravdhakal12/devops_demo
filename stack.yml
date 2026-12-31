@@ -1,20 +1,24 @@
 services:
   api:
-    # image: myapp-api:1.7
-    # image: ghcr.io/sauravdhakal12/devops-drill-api:latest
-    image: ghcr.io/sauravdhakal12/devops-drill-api:04ac71d34e7816bc1b6cd695aff160e4499a8dd4
+    # image: ghcr.io/sauravdhakal12/devops-drill-api:04ac71d34e7816bc1b6cd695aff160e4499a8dd4
+    image: devops-drill-api:db-lab
     ports:
       - "3000:3000"
     environment:
       PORT: "3000"
-      DATABASE_URL: "postgres://app:app@postgres:5432/app"
+      # Phase A (direct to Postgres -> exhausts max_connections=25 when scaled):
+      # DATABASE_URL: "postgres://app:app@postgres:5432/app"
+      # Phase B (through PgBouncer -> multiplexes onto 15 Postgres connections):
+      DATABASE_URL: "postgres://app:app@pgbouncer:6432/app"
+      PG_POOL_MAX: "10"
+      PG_CONNECTION_TIMEOUT_MS: "3000"
       REDIS_URL: "redis://redis:6379"
       DRAIN_TIMEOUT_MS: "10000"
-      API_VERSION: 2.3
+      API_VERSION: 2.4
     networks: [backend]
     stop_grace_period: 15s            # time between SIGTERM and SIGKILL
     deploy:
-      replicas: 3                     # three copies of the API
+      replicas: 6                     # three copies of the API
       update_config:
         parallelism: 1                # update one copy at a time
         order: start-first            # start the new one before stopping the old
@@ -35,6 +39,7 @@ services:
   postgres:
     # image: postgres:18-alpine
     image:  postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    command: ["postgres", "-c", "max_connections=25"]  # intentionally low for connection-pool test
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
@@ -54,6 +59,29 @@ services:
           - node.labels.data == true  # stay on the machine holding the data
       update_config:
         order: stop-first             # two Postgres must not share one volume
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: app
+      DB_PASSWORD: app
+      DB_NAME: app
+      LISTEN_PORT: "6432"
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction          # return Postgres conn after each SQL transaction
+      MAX_CLIENT_CONN: "200"          # app-side connections accepted by PgBouncer
+      DEFAULT_POOL_SIZE: "15"         # actual Postgres connections opened (safely < 25)
+      RESERVE_POOL_SIZE: "3"
+      ADMIN_USERS: app
+    networks: [backend]
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
 
   redis:
     # image: redis:8-alpine
