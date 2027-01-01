@@ -1,13 +1,12 @@
-FROM node:22-alpine AS base
+FROM node:24-alpine AS deps
 WORKDIR /app
-ENV NODE_ENV=production
-
-FROM base AS deps
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
-FROM base AS runtime
-RUN apk add --no-cache tini
+FROM alpine:3.24 AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+RUN apk add --no-cache nodejs tini && adduser -D -u 1000 node
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
