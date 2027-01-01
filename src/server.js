@@ -27,6 +27,12 @@ const demoTotal = new client.Counter({
   help: "Demo total",
 });
 
+const dbReadsTotal = new client.Counter({
+  name: "db_reads_total",
+  help: "Total number of database read queries by backend role",
+  labelNames: ["target"],
+});
+
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   max: PG_POOL_MAX,
@@ -34,6 +40,14 @@ const pool = new pg.Pool({
   idleTimeoutMillis: 30000,
 });
 pool.on("error", (err) => log("error", "pg_pool_error", { error: err.message }));
+
+const readPool = new pg.Pool({
+  connectionString: process.env.DATABASE_READ_URL ?? process.env.DATABASE_URL,
+  max: PG_POOL_MAX,
+  connectionTimeoutMillis: PG_CONNECTION_TIMEOUT_MS,
+  idleTimeoutMillis: 30000,
+});
+readPool.on("error", (err) => log("error", "pg_read_pool_error", { error: err.message }));
 const redis = createClient({ url: process.env.REDIS_URL });
 redis.on("error", (err) => log("error", "redis_error", { error: err.message }));
 
@@ -100,7 +114,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("x-request-id", String(reqId));
   if (shuttingDown) res.setHeader("Connection", "close");
 
-  const finish = (status, extra = {}) => {
+  const finish = (status, extra = {}, logMeta = {}) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify({ reqId, ...extra }));
     log("info", "request_complete", {
@@ -109,6 +123,7 @@ const server = http.createServer(async (req, res) => {
       path: url.pathname,
       status,
       durationMs: Math.round(performance.now() - start),
+      ...logMeta,
     });
   };
 
@@ -168,13 +183,15 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/scores" && req.method === "GET") {
       const holdMs = Math.max(0, Math.min(Number(url.searchParams.get("holdMs") ?? 0), 5000));
-      const client = await pool.connect();
+      const dbClient = await readPool.connect();
       try {
         // Use a transaction so PgBouncer transaction-pooling behavior is exercised cleanly.
-        await client.query("BEGIN");
+        await dbClient.query("BEGIN");
         if (holdMs > 0) {
-          await client.query("SELECT pg_sleep($1)", [holdMs / 1000]);
+          await dbClient.query("SELECT pg_sleep($1)", [holdMs / 1000]);
         }
+        const roleResult = await dbClient.query("SELECT pg_is_in_recovery() AS is_replica");
+        const dbRole = roleResult.rows[0]?.is_replica ? "replica" : "primary";
         let selectQuery;
         if (SCHEMA_MODE === "v2") {
           selectQuery =
@@ -186,14 +203,20 @@ const server = http.createServer(async (req, res) => {
           selectQuery =
             "SELECT id, player, points, created_at FROM scores ORDER BY points DESC, id DESC LIMIT 20";
         }
-        const result = await client.query(selectQuery);
-        await client.query("COMMIT");
-        return finish(200, { scores: result.rows, holdMs, schemaMode: SCHEMA_MODE });
+        const result = await dbClient.query(selectQuery);
+        await dbClient.query("COMMIT");
+        dbReadsTotal.inc({ target: dbRole });
+        res.setHeader("x-db-role", dbRole);
+        return finish(
+          200,
+          { scores: result.rows, holdMs, schemaMode: SCHEMA_MODE, dbRole },
+          { dbRole }
+        );
       } catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+        await dbClient.query("ROLLBACK").catch(() => {});
         throw err;
       } finally {
-        client.release();
+        dbClient.release();
       }
     }
 
@@ -218,7 +241,7 @@ async function shutdown(signal) {
   timer.unref();
 
   await new Promise((resolve) => server.close(() => resolve()));
-  await Promise.allSettled([pool.end(), redis.quit()]);
+  await Promise.allSettled([pool.end(), readPool.end(), redis.quit()]);
   clearTimeout(timer);
   log("info", "shutdown_complete");
   process.exit(0);

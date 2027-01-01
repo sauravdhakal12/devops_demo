@@ -3,7 +3,7 @@ services:
     # image: ghcr.io/sauravdhakal12/devops-drill-api:04ac71d34e7816bc1b6cd695aff160e4499a8dd4
     # image: devops-drill-api:db-lab 
     # image: devops-drill-api:migrate-lab
-    image: devops-drill-api:resilient-lab
+    image: myapp-pooled:v2
     ports:
       - "3000:3000"
     environment:
@@ -12,6 +12,7 @@ services:
       # DATABASE_URL: "postgres://app:app@postgres:5432/app"
       # Phase B (through PgBouncer -> multiplexes onto 15 Postgres connections):
       DATABASE_URL: "postgres://app:app@pgbouncer:6432/app"
+      DATABASE_READ_URL: "postgres://app:app@pgbouncer:6432/app_ro"
       PG_POOL_MAX: "10"
       PG_CONNECTION_TIMEOUT_MS: "3000"
       REDIS_URL: "redis://redis:6379"
@@ -118,19 +119,11 @@ services:
 
   pgbouncer:
     image: edoburu/pgbouncer:latest
-    environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: app
-      DB_PASSWORD: app
-      DB_NAME: app
-      LISTEN_PORT: "6432"
-      AUTH_TYPE: scram-sha-256
-      POOL_MODE: transaction          # return Postgres conn after each SQL transaction
-      MAX_CLIENT_CONN: "200"          # app-side connections accepted by PgBouncer
-      DEFAULT_POOL_SIZE: "15"         # actual Postgres connections opened (safely < 25)
-      RESERVE_POOL_SIZE: "3"
-      ADMIN_USERS: app
+    configs:
+      - source: pgbouncer_ini
+        target: /etc/pgbouncer/pgbouncer.ini
+      - source: pgbouncer_users
+        target: /etc/pgbouncer/userlist.txt
     networks: [backend]
     deploy:
       replicas: 1
@@ -220,3 +213,7 @@ volumes:
 configs:
   prometheus_yml:
     file: ./prometheus.yml
+  pgbouncer_ini:
+    file: ./pgbouncer.ini
+  pgbouncer_users:
+    file: ./userlist.txt
