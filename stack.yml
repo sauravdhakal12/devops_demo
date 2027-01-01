@@ -117,10 +117,58 @@ services:
       update_config:
         order: stop-first
 
+  postgres-replica-2:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      PGPASSWORD: replicator_pass
+    command:
+      - sh
+      - -c
+      - |
+        DATA_DIR="/var/lib/postgresql/18/docker"
+        mkdir -p /var/lib/postgresql/18
+        if [ ! -f "$$DATA_DIR/PG_VERSION" ]; then
+          echo "Waiting for primary replication access..."
+          until pg_basebackup -h postgres -p 5432 -U replicator -D "$$DATA_DIR" -Fp -Xs -P -R -C -S replica_slot_2; do
+            rm -rf "$$DATA_DIR"/*
+            sleep 3
+          done
+        fi
+        chown postgres:postgres /var/lib/postgresql /var/lib/postgresql/18
+        chmod 755 /var/lib/postgresql /var/lib/postgresql/18
+        chown -R postgres:postgres "$$DATA_DIR"
+        chmod 700 "$$DATA_DIR"
+        exec su -s /bin/sh postgres -c "postgres -D $$DATA_DIR -c archive_mode=off"
+    volumes:
+      - pgdata_replica_2:/var/lib/postgresql
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.data == true
+      update_config:
+        order: stop-first
+
+  haproxy:
+    image: haproxy:3.0-alpine
+    ports:
+      - "8404:8404"
+    configs:
+      - source: haproxy_cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+    networks: [backend]
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
   pgbouncer:
     image: edoburu/pgbouncer:latest
     configs:
-      - source: pgbouncer_ini
+      - source: pgbouncer_ini_v2
         target: /etc/pgbouncer/pgbouncer.ini
       - source: pgbouncer_users
         target: /etc/pgbouncer/userlist.txt
@@ -205,6 +253,7 @@ networks:
 volumes:
   pgdata:
   pgdata_replica:
+  pgdata_replica_2:
   pgbackups:
   redisdata:
   prom:
@@ -213,7 +262,9 @@ volumes:
 configs:
   prometheus_yml:
     file: ./prometheus.yml
-  pgbouncer_ini:
+  pgbouncer_ini_v2:
     file: ./pgbouncer.ini
   pgbouncer_users:
     file: ./userlist.txt
+  haproxy_cfg:
+    file: ./haproxy.cfg
